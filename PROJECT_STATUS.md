@@ -1,9 +1,18 @@
 # PROJECT_STATUS.md — OpenMacro-Watchdog
 
 ## สถานะปัจจุบัน
-สร้างสคริปต์ AutoHotkey v2 (`OpenMacroWatchdog.ahk`), ไฟล์ตั้งค่าเริ่มต้น (`config.ini`), คู่มือ (`README.md`) และอัปขึ้น GitHub Repo `chrisandkoya-cmyk/OpenMacro-Watchdog` เรียบร้อยแล้ว รอคริสโหลดไปทดสอบบนเครื่อง Windows จริง
+อัปเดตลอจิกเปลี่ยนบัพให้รอตกปลาปัจจุบันเสร็จก่อน (`Caught + Lost` เพิ่ม) -> กด `Numpad1` ยืนยัน `Status: OFF` -> ค้นหารูปกระเป๋า `assets/equipment_bag.png` ด้วย `ImageSearch` พอเจอถึงคลิก และ Push ขึ้น GitHub เรียบร้อยแล้ว
 
 ## บันทึกการทำงาน (ล่าสุดอยู่บนสุด)
+### 2026-12-02 06:38 — Antigravity
+- ✅ เสร็จแล้ว:
+  - เพิ่มรูปเทมเพลตกระเป๋า `assets/equipment_bag.png` (ตัดเฉพาะข้อความ `Equipment Bag` 60x40px จากภาพที่คริสส่งให้)
+  - อัปเดต `DoHourlyBuffSwitch()` ให้รอตกปลาตัวปัจจุบันเสร็จก่อน (`WaitForCurrentFishToFinish` ตรวจยอด `Caught + Lost` ใน `OpenMacro XTernal`) แล้วค่อยกด `Numpad1` และยืนยันว่า `Status: OFF` ก่อนทำขั้นต่อไป
+  - อัปเดต `ClickRodBuffInRoblox()` ให้ใช้ `ImageSearch` (`WaitAndClickEquipmentBag`) มองหารูปกระเป๋าในโซนแถบล่างของ Roblox พอเจอถึงคลิกเปิดกระเป๋า
+  - เพิ่มค่า `WaitFishTimeoutSec`, `WaitBagTimeoutSec`, `BagSearchVariation` ใน `config.ini` และอัปเดต `README.md`
+- 📝 ไฟล์ที่แก้: `OpenMacroWatchdog.ahk`, `config.ini`, `README.md`, `assets/equipment_bag.png`, `PROJECT_STATUS.md`
+- ⏳ ค้าง/ขั้นถัดไป: รอคริสดึงอัปเดตล่าสุดไปเทสจริงบน Windows PC
+
 ### 2026-12-02 06:22 — Antigravity
 - ✅ เสร็จแล้ว:
   - สร้าง GitHub Repository ใหม่ `chrisandkoya-cmyk/OpenMacro-Watchdog`

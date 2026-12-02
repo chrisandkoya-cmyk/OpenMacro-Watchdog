@@ -12,10 +12,14 @@
 
 SetTitleMatchMode(2)
 CoordMode("Mouse", "Screen")
+CoordMode("Pixel", "Screen")
 
 ; --- ค่าคงที่และเส้นทางไฟล์ ---
 global CONFIG_FILE := A_ScriptDir "\config.ini"
 global LOG_FILE := A_ScriptDir "\watchdog.log"
+global BAG_IMG_FILE := A_ScriptDir "\assets\equipment_bag.png"
+global BAG_IMG_HALF_W := 30
+global BAG_IMG_HALF_H := 20
 global MACRO_WIN_TITLE := "OpenMacro XTernal"
 global ADV_WIN_TITLE := "Advanced Settings"
 global MSG_WIN_TITLE := "Main.ahk"
@@ -46,6 +50,9 @@ global cfgKeyStart := "Numpad1"
 global cfgKeyFix := "Numpad3"
 global cfgDelayAfterOkMs := 1000
 global cfgBagOpenDelayMs := 1000
+global cfgWaitFishTimeoutSec := 90
+global cfgWaitBagTimeoutSec := 20
+global cfgBagSearchVariation := 65
 
 ; โหลดค่าตั้งค่าจากไฟล์ก่อนสร้างหน้าต่าง
 LoadConfig()
@@ -251,12 +258,19 @@ DoFixAndStart() {
 ; ฟีเจอร์ที่ 2: สลับบัพทุกๆ 1 ชม. (Prismatic/Serenity <-> Fortuitous)
 ; ============================================================================
 DoHourlyBuffSwitch() {
-    global isBusy, cfgCurrentMode, MODE_PRISMATIC, MODE_FORTUITOUS
+    global isBusy, cfgCurrentMode, MODE_PRISMATIC, MODE_FORTUITOUS, BAG_IMG_FILE
     global cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
-    global cfgKeyStart, cfgBagOpenDelayMs, offStartTick, lastRecoverTick
+    global cfgKeyStart, cfgWaitFishTimeoutSec, offStartTick, lastRecoverTick
 
     ; กำหนดโหมดเป้าหมายที่จะสลับไป
     targetMode := (cfgCurrentMode == MODE_PRISMATIC) ? MODE_FORTUITOUS : MODE_PRISMATIC
+
+    ; ตรวจสอบว่ามีไฟล์รูปกระเป๋าสำหรับค้นหาหรือไม่
+    if (!FileExist(BAG_IMG_FILE)) {
+        AddLog("ไม่พบไฟล์รูปกระเป๋า: " BAG_IMG_FILE)
+        ResetBuffTimer(false)
+        return
+    }
 
     ; ตรวจสอบว่าตั้งพิกัดไอคอนเป้าหมายไว้แล้วหรือยัง
     if (targetMode == MODE_FORTUITOUS && (cfgFortuitousRelX < 0 || cfgFortuitousRelY < 0)) {
@@ -276,22 +290,38 @@ DoHourlyBuffSwitch() {
     try {
         AddLog("=== เริ่มสลับบัพเป็น: " targetMode " ===")
 
-        ; ขั้นที่ 1: ถ้ามาโครยังรันอยู่ ให้กดหยุดก่อน
+        ; ขั้นที่ 1: รอให้ตกปลาตัวปัจจุบันเสร็จก่อน (ถ้ามาโครกำลังรันอยู่)
         curStatus := GetMacroStatus()
         if (StrLower(curStatus) != "off" && curStatus != "ไม่พบหน้าต่าง") {
-            AddLog("หยุดมาโครชั่วคราวก่อนเปลี่ยนบัพ...")
-            SendMacroKey(cfgKeyStart)
-            WaitUntilMacroOff(5000)
+            WaitForCurrentFishToFinish(cfgWaitFishTimeoutSec)
+
+            ; ขั้นที่ 2: กด Numpad1 เพื่อสั่งหยุดมาโครให้เป็น Status: OFF ก่อน
+            if (StrLower(GetMacroStatus()) != "off") {
+                AddLog("กด " cfgKeyStart " เพื่อหยุดมาโครให้เป็น Status: OFF...")
+                SendMacroKey(cfgKeyStart)
+                if (!WaitUntilMacroOff(5000)) {
+                    ; ลองกดซ้ำอีก 1 ครั้งถ้ายังไม่ OFF
+                    AddLog("ยังไม่ OFF — ลองกด " cfgKeyStart " ซ้ำอีกครั้ง...")
+                    SendMacroKey(cfgKeyStart)
+                    if (!WaitUntilMacroOff(3000)) {
+                        AddLog("ไม่สามารถทำให้มาโครเป็น Status: OFF ได้ — ยกเลิกรอบนี้")
+                        ResetBuffTimer(false)
+                        return
+                    }
+                }
+            }
+            AddLog("ยืนยันสถานะเป็น Status: OFF แล้ว")
+            Sleep(400)
         }
 
-        ; ขั้นที่ 2: สลับไอคอนบัพในกระเป๋า Roblox
+        ; ขั้นที่ 3: มองหารูปกระเป๋าใน Roblox พอเจอถึงคลิก แล้วคลิกเปลี่ยนไอคอนบัพ
         if (!ClickRodBuffInRoblox(targetMode)) {
             AddLog("สลับไอคอนใน Roblox ไม่สำเร็จ — ยกเลิกรอบนี้")
             ResetBuffTimer(false)
             return
         }
 
-        ; ขั้นที่ 3: เปลี่ยน Lullaby Mode ใน Advanced Settings ของ OpenMacro
+        ; ขั้นที่ 4: เปลี่ยน Lullaby Mode ใน Advanced Settings ของ OpenMacro
         if (!SwitchLullabyModeInMacro(targetMode)) {
             AddLog("เปลี่ยนโหมดใน Advanced Settings ไม่สำเร็จ — ยกเลิกรอบนี้")
             ResetBuffTimer(false)
@@ -303,7 +333,7 @@ DoHourlyBuffSwitch() {
         SaveConfig()
         SyncModeDropdown()
 
-        ; ขั้นที่ 4: กด Numpad3 -> OK -> Numpad1 เพื่อเริ่มตกปลาต่อ
+        ; ขั้นที่ 5: กด Numpad3 -> OK -> Numpad1 เพื่อเริ่มตกปลาต่อ
         Sleep(500)
         DoFixAndStart()
         lastRecoverTick := A_TickCount
@@ -317,9 +347,69 @@ DoHourlyBuffSwitch() {
     }
 }
 
-; เปิดกระเป๋าใน Roblox -> คลิกไอคอนบัพ -> กด 1 ถือเบ็ดคืน
+; รอจนกว่าตกปลาตัวปัจจุบันจะเสร็จ (ตรวจจากยอด Caught + Lost เพิ่มขึ้น หรือ Status เป็น OFF)
+WaitForCurrentFishToFinish(timeoutSec := 90) {
+    initialTotal := GetCaughtLostTotal()
+    if (initialTotal < 0) {
+        AddLog("อ่านยอด Caught/Lost ไม่ได้ — ข้ามไปหยุดมาโครทันที")
+        return
+    }
+
+    AddLog("กำลังรอให้ตกปลาตัวปัจจุบันเสร็จก่อน (ยอดปัจจุบัน: " initialTotal ")...")
+    startTick := A_TickCount
+    timeoutMs := timeoutSec * 1000
+
+    while ((A_TickCount - startTick) < timeoutMs) {
+        curStatus := GetMacroStatus()
+        if (StrLower(curStatus) == "off" || curStatus == "ไม่พบหน้าต่าง") {
+            AddLog("มาโครหยุดเองระหว่างรอตกปลาเสร็จ")
+            return
+        }
+
+        curTotal := GetCaughtLostTotal()
+        if (curTotal > initialTotal) {
+            AddLog("ตกปลาตัวปัจจุบันเสร็จแล้ว (ยอดรวม: " curTotal ")!")
+            Sleep(350)
+            return
+        }
+        Sleep(200)
+    }
+
+    AddLog("รอตกปลาครบ " timeoutSec " วินาทีแล้วยังไม่จบ — ดำเนินการหยุดมาโครต่อ")
+}
+
+; อ่านผลรวมของ Caught + Lost จากหน้าต่าง OpenMacro XTernal
+GetCaughtLostTotal() {
+    global MACRO_WIN_TITLE
+    macroHwnd := WinExist(MACRO_WIN_TITLE)
+    if (!macroHwnd) {
+        return -1
+    }
+
+    caught := -1
+    lost := -1
+    try {
+        for ctrl in WinGetControls(macroHwnd) {
+            try {
+                txt := ControlGetText(ctrl, macroHwnd)
+                if (RegExMatch(txt, "i)^Caught:\s*(\d+)", &m)) {
+                    caught := Integer(m[1])
+                } else if (RegExMatch(txt, "i)^Lost:\s*(\d+)", &m)) {
+                    lost := Integer(m[1])
+                }
+            }
+        }
+    }
+
+    if (caught < 0 && lost < 0) {
+        return -1
+    }
+    return Max(0, caught) + Max(0, lost)
+}
+
+; มองหารูปกระเป๋าใน Roblox -> พอเจอถึงคลิกกระเป๋า -> คลิกไอคอนบัพ -> กด 1 ถือเบ็ดคืน
 ClickRodBuffInRoblox(targetMode) {
-    global ROBLOX_WIN_TITLE, cfgBagOpenDelayMs, MODE_FORTUITOUS
+    global cfgBagOpenDelayMs, cfgWaitBagTimeoutSec, MODE_FORTUITOUS
     global cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
 
     robloxHwnd := FindRobloxWindow()
@@ -335,9 +425,10 @@ ClickRodBuffInRoblox(targetMode) {
     }
     Sleep(400)
 
-    ; กด 2 เพื่อเปิด Equipment Bag
-    AddLog("เปิดกระเป๋าใน Roblox (กด 2)...")
-    SendMacroKey("2")
+    ; ค้นหารูปกระเป๋า Equipment Bag บนแถบล่างของ Roblox พอเจอถึงคลิก
+    if (!WaitAndClickEquipmentBag(robloxHwnd, cfgWaitBagTimeoutSec)) {
+        return false
+    }
     Sleep(cfgBagOpenDelayMs)
 
     ; คำนวณพิกัดจริงบนหน้าจอจากสัดส่วนหน้าต่าง Roblox
@@ -354,13 +445,7 @@ ClickRodBuffInRoblox(targetMode) {
 
     ; ขยับเมาส์พร้อมเขย่า 1px เพื่อให้ Roblox จับ Hover ก่อนคลิก
     AddLog("คลิกไอคอน " targetMode " ที่พิกัด (" clickX ", " clickY ")")
-    MouseMove(clickX, clickY, 4)
-    Sleep(120)
-    MouseMove(clickX + 1, clickY, 0)
-    Sleep(80)
-    Click("Down")
-    Sleep(70)
-    Click("Up")
+    RobloxClickAt(clickX, clickY)
     Sleep(500)
 
     ; กด 1 เพื่อปิดกระเป๋าและถือเบ็ดคืน
@@ -368,6 +453,61 @@ ClickRodBuffInRoblox(targetMode) {
     SendMacroKey("1")
     Sleep(500)
     return true
+}
+
+; ค้นหารูป Equipment Bag ในโซนแถบล่างของหน้าต่าง Roblox พอเจอจึงคลิก
+WaitAndClickEquipmentBag(robloxHwnd, timeoutSec := 20) {
+    global BAG_IMG_FILE, BAG_IMG_HALF_W, BAG_IMG_HALF_H, cfgBagSearchVariation
+
+    AddLog("กำลังมองหารูปกระเป๋า Equipment Bag ใน Roblox...")
+    startTick := A_TickCount
+    timeoutMs := timeoutSec * 1000
+
+    while ((A_TickCount - startTick) < timeoutMs) {
+        if (!WinExist("ahk_id " robloxHwnd)) {
+            AddLog("หน้าต่าง Roblox หายไประหว่างค้นหากระเป๋า")
+            return false
+        }
+
+        WinGetClientPos(&cx, &cy, &cw, &ch, robloxHwnd)
+        if (cw > 0 && ch > 0) {
+            ; ค้นหาเฉพาะโซนล่าง 30% ของหน้าต่าง Roblox เพื่อให้เร็วและแม่นยำ
+            searchX1 := cx
+            searchY1 := cy + Round(ch * 0.70)
+            searchX2 := cx + cw
+            searchY2 := cy + ch
+
+            foundX := 0
+            foundY := 0
+            try {
+                if (ImageSearch(&foundX, &foundY, searchX1, searchY1, searchX2, searchY2, "*" cfgBagSearchVariation " " BAG_IMG_FILE)) {
+                    bagCenterX := foundX + BAG_IMG_HALF_W
+                    bagCenterY := foundY + BAG_IMG_HALF_H
+                    AddLog("เจอกระเป๋าแล้วที่ (" bagCenterX ", " bagCenterY ") — กำลังคลิกเปิดกระเป๋า")
+                    RobloxClickAt(bagCenterX, bagCenterY)
+                    return true
+                }
+            } catch as err {
+                AddLog("ImageSearch เกิดข้อผิดพลาด: " err.Message)
+                return false
+            }
+        }
+        Sleep(300)
+    }
+
+    AddLog("มองหากระเป๋าไม่เจอภายใน " timeoutSec " วินาที (ลองปรับ BagSearchVariation ใน config.ini)")
+    return false
+}
+
+; คลิกเมาส์ใน Roblox พร้อมขยับ 1px เพื่อกระตุ้น Hover ให้รับคลิกได้ชัวร์
+RobloxClickAt(x, y) {
+    MouseMove(x, y, 4)
+    Sleep(120)
+    MouseMove(x + 1, y, 0)
+    Sleep(80)
+    Click("Down")
+    Sleep(70)
+    Click("Up")
 }
 
 ; เปิด Advanced Settings -> เปลี่ยน Lullaby Mode -> กด Save -> ปิดหน้าต่าง
@@ -832,6 +972,7 @@ LoadConfig() {
     global cfgOffDelaySec, cfgRecoverCooldownSec, cfgBuffEnabled, cfgBuffIntervalMin
     global cfgCurrentMode, cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
     global cfgKeyStart, cfgKeyFix, cfgDelayAfterOkMs, cfgBagOpenDelayMs
+    global cfgWaitFishTimeoutSec, cfgWaitBagTimeoutSec, cfgBagSearchVariation
 
     cfgOffDelaySec := Integer(IniRead(CONFIG_FILE, "Watchdog", "OffDelaySec", 5))
     cfgRecoverCooldownSec := Integer(IniRead(CONFIG_FILE, "Watchdog", "RecoverCooldownSec", 15))
@@ -843,6 +984,9 @@ LoadConfig() {
     cfgBuffIntervalMin := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "IntervalMin", 60))
     cfgCurrentMode := IniRead(CONFIG_FILE, "BuffSwitch", "CurrentMode", MODE_PRISMATIC)
     cfgBagOpenDelayMs := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "BagOpenDelayMs", 1000))
+    cfgWaitFishTimeoutSec := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "WaitFishTimeoutSec", 90))
+    cfgWaitBagTimeoutSec := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "WaitBagTimeoutSec", 20))
+    cfgBagSearchVariation := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "BagSearchVariation", 65))
 
     cfgFortuitousRelX := Float(IniRead(CONFIG_FILE, "Positions", "FortuitousRelX", -1.0))
     cfgFortuitousRelY := Float(IniRead(CONFIG_FILE, "Positions", "FortuitousRelY", -1.0))
@@ -855,6 +999,7 @@ SaveConfig() {
     global cfgOffDelaySec, cfgRecoverCooldownSec, cfgBuffEnabled, cfgBuffIntervalMin
     global cfgCurrentMode, cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
     global cfgKeyStart, cfgKeyFix, cfgDelayAfterOkMs, cfgBagOpenDelayMs
+    global cfgWaitFishTimeoutSec, cfgWaitBagTimeoutSec, cfgBagSearchVariation
 
     IniWrite(cfgOffDelaySec, CONFIG_FILE, "Watchdog", "OffDelaySec")
     IniWrite(cfgRecoverCooldownSec, CONFIG_FILE, "Watchdog", "RecoverCooldownSec")
@@ -866,6 +1011,9 @@ SaveConfig() {
     IniWrite(cfgBuffIntervalMin, CONFIG_FILE, "BuffSwitch", "IntervalMin")
     IniWrite(cfgCurrentMode, CONFIG_FILE, "BuffSwitch", "CurrentMode")
     IniWrite(cfgBagOpenDelayMs, CONFIG_FILE, "BuffSwitch", "BagOpenDelayMs")
+    IniWrite(cfgWaitFishTimeoutSec, CONFIG_FILE, "BuffSwitch", "WaitFishTimeoutSec")
+    IniWrite(cfgWaitBagTimeoutSec, CONFIG_FILE, "BuffSwitch", "WaitBagTimeoutSec")
+    IniWrite(cfgBagSearchVariation, CONFIG_FILE, "BuffSwitch", "BagSearchVariation")
 
     IniWrite(cfgFortuitousRelX, CONFIG_FILE, "Positions", "FortuitousRelX")
     IniWrite(cfgFortuitousRelY, CONFIG_FILE, "Positions", "FortuitousRelY")
