@@ -1,0 +1,874 @@
+#Requires AutoHotkey v2.0
+#SingleInstance Force
+
+; ============================================================================
+; OpenMacro Watchdog v1.0
+; หน้าที่หลัก:
+;   1. เฝ้าดูสถานะของ OpenMacro XTernal ถ้าขึ้น Status: OFF เกินเวลาที่ตั้ง
+;      จะกด Numpad3 -> รอหน้าต่าง Main.ahk -> กด OK -> กด Numpad1 อัตโนมัติ
+;   2. สลับบัพ Lullaby (Prismatic/Serenity <-> Fortuitous) ทุกๆ 1 ชั่วโมง
+;      ทั้งการคลิกเปลี่ยนไอคอนในกระเป๋า Roblox และเปลี่ยนใน Advanced Settings
+; ============================================================================
+
+SetTitleMatchMode(2)
+CoordMode("Mouse", "Screen")
+
+; --- ค่าคงที่และเส้นทางไฟล์ ---
+global CONFIG_FILE := A_ScriptDir "\config.ini"
+global LOG_FILE := A_ScriptDir "\watchdog.log"
+global MACRO_WIN_TITLE := "OpenMacro XTernal"
+global ADV_WIN_TITLE := "Advanced Settings"
+global MSG_WIN_TITLE := "Main.ahk"
+global ROBLOX_WIN_TITLE := "ahk_exe RobloxPlayerBeta.exe"
+global MODE_PRISMATIC := "Prismatic/Serenity"
+global MODE_FORTUITOUS := "Fortuitous"
+
+; --- ตัวแปรสถานะการทำงาน ---
+global isWatching := false
+global isBusy := false
+global offStartTick := 0
+global lastRecoverTick := 0
+global nextBuffSwitchTick := 0
+global cachedStatusCtrl := ""
+global logLines := []
+
+; --- ตัวแปรค่าตั้งต้น (จะโหลดทับจาก config.ini) ---
+global cfgOffDelaySec := 5
+global cfgRecoverCooldownSec := 15
+global cfgBuffEnabled := 1
+global cfgBuffIntervalMin := 60
+global cfgCurrentMode := MODE_PRISMATIC
+global cfgFortuitousRelX := -1.0
+global cfgFortuitousRelY := -1.0
+global cfgPrismaticRelX := -1.0
+global cfgPrismaticRelY := -1.0
+global cfgKeyStart := "Numpad1"
+global cfgKeyFix := "Numpad3"
+global cfgDelayAfterOkMs := 1000
+global cfgBagOpenDelayMs := 1000
+
+; โหลดค่าตั้งค่าจากไฟล์ก่อนสร้างหน้าต่าง
+LoadConfig()
+
+; ============================================================================
+; สร้างหน้าต่างควบคุมหลัก (Control Panel)
+; ============================================================================
+global mainGui := Gui("-MaximizeBox", "OpenMacro Watchdog v1.0")
+mainGui.BackColor := "181825"
+mainGui.SetFont("s9 cCDD6F4", "Segoe UI")
+
+; ส่วนแสดงสถานะหลัก
+mainGui.AddGroupBox("x12 y10 w376 h118 c89B4FA", "สถานะระบบ")
+mainGui.AddText("x24 y32 w115", "สถานะ Watchdog:")
+global txtWatchState := mainGui.AddText("x145 y32 w230 cF9E2AF", "พักอยู่ (กด F8 เพื่อเริ่ม)")
+
+mainGui.AddText("x24 y54 w115", "สถานะ OpenMacro:")
+global txtMacroState := mainGui.AddText("x145 y54 w230 cA6ADC8", "กำลังตรวจสอบ...")
+
+mainGui.AddText("x24 y76 w115", "โหมดบัพปัจจุบัน:")
+global ddlCurrentMode := mainGui.AddDropDownList("x145 y72 w225 Choose1", [MODE_PRISMATIC, MODE_FORTUITOUS])
+ddlCurrentMode.OnEvent("Change", OnModeDropdownChanged)
+
+mainGui.AddText("x24 y102 w115", "เปลี่ยนบัพอีกใน:")
+global txtBuffCountdown := mainGui.AddText("x145 y102 w230 cA6E3A1", "--:--")
+
+; ส่วนตั้งค่าเวลาและตัวเลือก
+mainGui.AddGroupBox("x12 y136 w376 h92 c89B4FA", "ตั้งค่าเวลา")
+mainGui.AddText("x24 y160 w145", "รอ OFF ก่อนกู้คืน (วินาที):")
+global edtOffDelay := mainGui.AddEdit("x175 y156 w55 Number c11111B BackgroundCDD6F4", cfgOffDelaySec)
+
+mainGui.AddText("x245 y160 w75", "ทุกกี่นาที:")
+global edtBuffMin := mainGui.AddEdit("x322 y156 w50 Number c11111B BackgroundCDD6F4", cfgBuffIntervalMin)
+
+global chkBuffEnabled := mainGui.AddCheckBox("x24 y190 w235 cCDD6F4 Checked" cfgBuffEnabled, "เปิดระบบสลับบัพอัตโนมัติตามเวลา")
+global btnSaveCfg := mainGui.AddButton("x272 y186 w100 h26", "บันทึกค่า")
+btnSaveCfg.OnEvent("Click", (*) => SaveUiSettings())
+
+; ส่วนตั้งพิกัดไอคอนในกระเป๋า Roblox
+mainGui.AddGroupBox("x12 y236 w376 h84 c89B4FA", "พิกัดไอคอนในกระเป๋า Roblox (ชี้เมาส์แล้วกดคีย์ลัด)")
+mainGui.AddText("x24 y260 w165", "ปุ่ม Fortuitous (Ctrl+F1):")
+global txtPosFort := mainGui.AddText("x195 y260 w180", "")
+
+mainGui.AddText("x24 y286 w165", "ปุ่ม Prismatic (Ctrl+F2):")
+global txtPosPris := mainGui.AddText("x195 y286 w180", "")
+
+; ปุ่มควบคุมหลักและปุ่มทดสอบ
+global btnToggle := mainGui.AddButton("x12 y328 w184 h34", "▶ เริ่มเฝ้าดู (F8)")
+btnToggle.OnEvent("Click", (*) => ToggleWatchdog())
+
+global btnResetTimer := mainGui.AddButton("x204 y328 w184 h34", "รีเซ็ตเวลานับบัพ")
+btnResetTimer.OnEvent("Click", (*) => ResetBuffTimer(true))
+
+global btnTestRecover := mainGui.AddButton("x12 y368 w184 h30", "ทดสอบ: 3 -> OK -> 1")
+btnTestRecover.OnEvent("Click", (*) => RunManualRecover())
+
+global btnTestBuff := mainGui.AddButton("x204 y368 w184 h30", "ทดสอบ: สลับบัพตอนนี้")
+btnTestBuff.OnEvent("Click", (*) => RunManualBuffSwitch())
+
+; กล่องบันทึกเหตุการณ์ (Log)
+mainGui.AddGroupBox("x12 y406 w376 h140 c89B4FA", "ประวัติการทำงานล่าสุด (F9 = ปิดโปรแกรม)")
+global edtLog := mainGui.AddEdit("x22 y426 w356 h110 ReadOnly Multi VScroll cCDD6F4 Background11111B", "")
+
+mainGui.OnEvent("Close", (*) => ExitApp())
+
+; อัปเดตค่าเริ่มต้นลง UI
+SyncUiFromConfig()
+mainGui.Show("w400 h558")
+
+AddLog("เปิดโปรแกรมพร้อมใช้งาน (กด F8 เพื่อเริ่มเฝ้าดู)")
+
+; เริ่มตัวจับเวลาตรวจสอบทุก 1 วินาที
+SetTimer(WatchdogTick, 1000)
+
+; ============================================================================
+; คีย์ลัดควบคุมโปรแกรม (Hotkeys)
+; ============================================================================
+F8::ToggleWatchdog()
+F9::ExitApp()
+^F1::CalibrateIconPosition("Fortuitous")
+^F2::CalibrateIconPosition("Prismatic")
+
+; ============================================================================
+; ลูปหลักทำงานทุก 1 วินาที
+; ============================================================================
+WatchdogTick() {
+    global isWatching, isBusy, offStartTick, lastRecoverTick
+    global nextBuffSwitchTick, cfgOffDelaySec, cfgRecoverCooldownSec, cfgBuffEnabled
+
+    ; อ่านสถานะ OpenMacro ปัจจุบันมาแสดงบนหน้าจอตลอดเวลา
+    macroStatus := GetMacroStatus()
+    UpdateMacroStatusLabel(macroStatus)
+
+    ; อัปเดตตัวเลขนับถอยหลังเปลี่ยนบัพ
+    UpdateBuffCountdownLabel()
+
+    ; ถ้าพักระบบอยู่ หรือกำลังทำงานขั้นตอนอัตโนมัติอยู่ ให้ข้ามรอบนี้
+    if (!isWatching || isBusy) {
+        return
+    }
+
+    now := A_TickCount
+
+    ; 1) ตรวจสอบว่าถึงเวลาสลับบัพหรือยัง
+    if (cfgBuffEnabled && nextBuffSwitchTick > 0 && now >= nextBuffSwitchTick) {
+        DoHourlyBuffSwitch()
+        return
+    }
+
+    ; 2) ตรวจสอบสถานะ OFF ของ OpenMacro
+    if (StrLower(macroStatus) == "off") {
+        if (offStartTick == 0) {
+            offStartTick := now
+            AddLog("ตรวจพบ Status: OFF — เริ่มนับถอยหลังกู้คืน " cfgOffDelaySec " วินาที")
+        }
+
+        elapsedOffSec := (now - offStartTick) / 1000.0
+        elapsedCooldownSec := (now - lastRecoverTick) / 1000.0
+
+        if (elapsedOffSec >= cfgOffDelaySec && elapsedCooldownSec >= cfgRecoverCooldownSec) {
+            DoAutoRecover()
+        }
+    } else {
+        ; ถ้าไม่ได้ OFF แล้ว ให้ล้างตัวจับเวลา OFF
+        if (offStartTick != 0) {
+            offStartTick := 0
+        }
+    }
+}
+
+; ============================================================================
+; ฟีเจอร์ที่ 1: กู้คืนมาโครเมื่อขึ้น Status: OFF (3 -> OK -> 1)
+; ============================================================================
+DoAutoRecover() {
+    global isBusy, offStartTick, lastRecoverTick
+
+    isBusy := true
+    offStartTick := 0
+    lastRecoverTick := A_TickCount
+
+    try {
+        AddLog("เริ่มกู้คืนมาโคร: กด Fix -> OK -> Start")
+        ok := DoFixAndStart()
+        if (ok) {
+            AddLog("กู้คืนมาโครสำเร็จ!")
+        } else {
+            AddLog("กู้คืนไม่สมบูรณ์ — จะลองใหม่อีกครั้งเมื่อครบคูลดาวน์")
+        }
+    } catch as err {
+        AddLog("เกิดข้อผิดพลาดตอนกู้คืน: " err.Message)
+    } finally {
+        isBusy := false
+    }
+}
+
+; ฟังก์ชันกลางสำหรับกด Numpad3 -> รอ Main.ahk -> กด OK -> กด Numpad1
+DoFixAndStart() {
+    global cfgKeyFix, cfgKeyStart, cfgDelayAfterOkMs, MSG_WIN_TITLE
+
+    ; ขั้นที่ 1: กดปุ่ม Fix Roblox (Numpad3)
+    AddLog("กำลังกด " cfgKeyFix " (Fix Roblox)...")
+    SendMacroKey(cfgKeyFix)
+
+    ; ขั้นที่ 2: รอหน้าต่างแจ้งเตือน Main.ahk เด้งขึ้นมา
+    msgHwnd := WinWait(MSG_WIN_TITLE " ahk_class #32770", "", 10)
+    if (!msgHwnd) {
+        msgHwnd := WinWait(MSG_WIN_TITLE, "", 2)
+    }
+
+    if (msgHwnd) {
+        Sleep(250)
+        AddLog("พบหน้าต่าง Main.ahk — กำลังกดปุ่ม OK")
+        try {
+            ControlClick("Button1", msgHwnd)
+        }
+        Sleep(300)
+        ; ถ้าหน้าต่างยังไม่ปิด ให้โฟกัสแล้วกด Enter ซ้ำ
+        if (WinExist("ahk_id " msgHwnd)) {
+            try {
+                WinActivate(msgHwnd)
+                WinWaitActive(msgHwnd, "", 2)
+                SendEvent("{Enter}")
+            }
+        }
+        WinWaitClose("ahk_id " msgHwnd, "", 5)
+    } else {
+        AddLog("ไม่พบหน้าต่าง Main.ahk ภายใน 12 วินาที (ข้ามไปกด Start)")
+    }
+
+    ; ขั้นที่ 3: รอเล็กน้อยแล้วกด Start Macro (Numpad1)
+    Sleep(cfgDelayAfterOkMs)
+    AddLog("กำลังกด " cfgKeyStart " (Start Macro)...")
+    SendMacroKey(cfgKeyStart)
+
+    ; ขั้นที่ 4: ตรวจสอบผลลัพธ์ว่าสถานะเปลี่ยนจาก OFF แล้วหรือยัง
+    Sleep(1500)
+    afterStatus := GetMacroStatus()
+    AddLog("สถานะหลังเริ่มใหม่: " afterStatus)
+    return (StrLower(afterStatus) != "off" && afterStatus != "ไม่พบหน้าต่าง")
+}
+
+; ============================================================================
+; ฟีเจอร์ที่ 2: สลับบัพทุกๆ 1 ชม. (Prismatic/Serenity <-> Fortuitous)
+; ============================================================================
+DoHourlyBuffSwitch() {
+    global isBusy, cfgCurrentMode, MODE_PRISMATIC, MODE_FORTUITOUS
+    global cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
+    global cfgKeyStart, cfgBagOpenDelayMs, offStartTick, lastRecoverTick
+
+    ; กำหนดโหมดเป้าหมายที่จะสลับไป
+    targetMode := (cfgCurrentMode == MODE_PRISMATIC) ? MODE_FORTUITOUS : MODE_PRISMATIC
+
+    ; ตรวจสอบว่าตั้งพิกัดไอคอนเป้าหมายไว้แล้วหรือยัง
+    if (targetMode == MODE_FORTUITOUS && (cfgFortuitousRelX < 0 || cfgFortuitousRelY < 0)) {
+        AddLog("ยังไม่ได้ตั้งพิกัดปุ่ม Fortuitous! (กด Ctrl+F1 เพื่อตั้งค่า)")
+        ResetBuffTimer(false)
+        return
+    }
+    if (targetMode == MODE_PRISMATIC && (cfgPrismaticRelX < 0 || cfgPrismaticRelY < 0)) {
+        AddLog("ยังไม่ได้ตั้งพิกัดปุ่ม Prismatic! (กด Ctrl+F2 เพื่อตั้งค่า)")
+        ResetBuffTimer(false)
+        return
+    }
+
+    isBusy := true
+    offStartTick := 0
+
+    try {
+        AddLog("=== เริ่มสลับบัพเป็น: " targetMode " ===")
+
+        ; ขั้นที่ 1: ถ้ามาโครยังรันอยู่ ให้กดหยุดก่อน
+        curStatus := GetMacroStatus()
+        if (StrLower(curStatus) != "off" && curStatus != "ไม่พบหน้าต่าง") {
+            AddLog("หยุดมาโครชั่วคราวก่อนเปลี่ยนบัพ...")
+            SendMacroKey(cfgKeyStart)
+            WaitUntilMacroOff(5000)
+        }
+
+        ; ขั้นที่ 2: สลับไอคอนบัพในกระเป๋า Roblox
+        if (!ClickRodBuffInRoblox(targetMode)) {
+            AddLog("สลับไอคอนใน Roblox ไม่สำเร็จ — ยกเลิกรอบนี้")
+            ResetBuffTimer(false)
+            return
+        }
+
+        ; ขั้นที่ 3: เปลี่ยน Lullaby Mode ใน Advanced Settings ของ OpenMacro
+        if (!SwitchLullabyModeInMacro(targetMode)) {
+            AddLog("เปลี่ยนโหมดใน Advanced Settings ไม่สำเร็จ — ยกเลิกรอบนี้")
+            ResetBuffTimer(false)
+            return
+        }
+
+        ; บันทึกโหมดปัจจุบันใหม่ลง config และ UI
+        cfgCurrentMode := targetMode
+        SaveConfig()
+        SyncModeDropdown()
+
+        ; ขั้นที่ 4: กด Numpad3 -> OK -> Numpad1 เพื่อเริ่มตกปลาต่อ
+        Sleep(500)
+        DoFixAndStart()
+        lastRecoverTick := A_TickCount
+        ResetBuffTimer(false)
+        AddLog("=== สลับบัพเป็น " targetMode " เสร็จสมบูรณ์ ===")
+    } catch as err {
+        AddLog("เกิดข้อผิดพลาดตอนสลับบัพ: " err.Message)
+        ResetBuffTimer(false)
+    } finally {
+        isBusy := false
+    }
+}
+
+; เปิดกระเป๋าใน Roblox -> คลิกไอคอนบัพ -> กด 1 ถือเบ็ดคืน
+ClickRodBuffInRoblox(targetMode) {
+    global ROBLOX_WIN_TITLE, cfgBagOpenDelayMs, MODE_FORTUITOUS
+    global cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
+
+    robloxHwnd := FindRobloxWindow()
+    if (!robloxHwnd) {
+        AddLog("ไม่พบหน้าต่าง Roblox!")
+        return false
+    }
+
+    WinActivate(robloxHwnd)
+    if (!WinWaitActive(robloxHwnd, "", 3)) {
+        AddLog("ไม่สามารถโฟกัสหน้าต่าง Roblox ได้")
+        return false
+    }
+    Sleep(400)
+
+    ; กด 2 เพื่อเปิด Equipment Bag
+    AddLog("เปิดกระเป๋าใน Roblox (กด 2)...")
+    SendMacroKey("2")
+    Sleep(cfgBagOpenDelayMs)
+
+    ; คำนวณพิกัดจริงบนหน้าจอจากสัดส่วนหน้าต่าง Roblox
+    WinGetClientPos(&cx, &cy, &cw, &ch, robloxHwnd)
+    if (cw <= 0 || ch <= 0) {
+        AddLog("อ่านขนาดหน้าต่าง Roblox ไม่สำเร็จ")
+        return false
+    }
+
+    relX := (targetMode == MODE_FORTUITOUS) ? cfgFortuitousRelX : cfgPrismaticRelX
+    relY := (targetMode == MODE_FORTUITOUS) ? cfgFortuitousRelY : cfgPrismaticRelY
+    clickX := Round(cx + (cw * relX))
+    clickY := Round(cy + (ch * relY))
+
+    ; ขยับเมาส์พร้อมเขย่า 1px เพื่อให้ Roblox จับ Hover ก่อนคลิก
+    AddLog("คลิกไอคอน " targetMode " ที่พิกัด (" clickX ", " clickY ")")
+    MouseMove(clickX, clickY, 4)
+    Sleep(120)
+    MouseMove(clickX + 1, clickY, 0)
+    Sleep(80)
+    Click("Down")
+    Sleep(70)
+    Click("Up")
+    Sleep(500)
+
+    ; กด 1 เพื่อปิดกระเป๋าและถือเบ็ดคืน
+    AddLog("ปิดกระเป๋าและถือเบ็ดคืน (กด 1)...")
+    SendMacroKey("1")
+    Sleep(500)
+    return true
+}
+
+; เปิด Advanced Settings -> เปลี่ยน Lullaby Mode -> กด Save -> ปิดหน้าต่าง
+SwitchLullabyModeInMacro(targetMode) {
+    global MACRO_WIN_TITLE, ADV_WIN_TITLE
+
+    macroHwnd := WinExist(MACRO_WIN_TITLE)
+    if (!macroHwnd) {
+        AddLog("ไม่พบหน้าต่าง OpenMacro XTernal!")
+        return false
+    }
+
+    WinActivate(macroHwnd)
+    WinWaitActive(macroHwnd, "", 3)
+    Sleep(300)
+
+    ; เปิดหน้าต่าง Advanced Settings (ถ้ายังไม่เปิด)
+    advHwnd := WinExist(ADV_WIN_TITLE)
+    if (!advHwnd) {
+        advCtrl := FindControlByText(macroHwnd, "Advanced Settings")
+        if (!advCtrl) {
+            AddLog("หาปุ่ม Advanced Settings ไม่เจอ")
+            return false
+        }
+
+        AddLog("กำลังเปิด Advanced Settings...")
+        try {
+            ControlClick(advCtrl, macroHwnd)
+        }
+        advHwnd := WinWait(ADV_WIN_TITLE, "", 2)
+
+        ; แผนสำรอง: ถ้า ControlClick ไม่เปิด ให้คลิกเมาส์ตรงตำแหน่งปุ่มแทน
+        if (!advHwnd) {
+            ClickControlByMouse(macroHwnd, advCtrl)
+            advHwnd := WinWait(ADV_WIN_TITLE, "", 4)
+        }
+    }
+
+    if (!advHwnd) {
+        AddLog("เปิดหน้าต่าง Advanced Settings ไม่สำเร็จ")
+        return false
+    }
+
+    WinActivate(advHwnd)
+    WinWaitActive(advHwnd, "", 3)
+    Sleep(300)
+
+    ; หา ComboBox ของ Lullaby Mode (ตัวที่มีตัวเลือก Fortuitous)
+    lullabyCombo := FindLullabyComboBox(advHwnd)
+    if (!lullabyCombo) {
+        AddLog("หาช่องเลือก Lullaby Mode ไม่เจอ")
+        return false
+    }
+
+    ; เลือกโหมดเป้าหมายใน ComboBox
+    AddLog("เปลี่ยน Lullaby Mode เป็น: " targetMode)
+    try {
+        ControlChooseString(targetMode, lullabyCombo, advHwnd)
+    } catch as err {
+        AddLog("เลือกโหมดใน ComboBox ไม่สำเร็จ: " err.Message)
+        return false
+    }
+    Sleep(300)
+
+    ; หาปุ่ม Save ด้านล่าง (ใต้กลุ่ม Fishing) แล้วกดบันทึก
+    bottomSaveCtrl := FindBottomSaveButton(advHwnd)
+    if (!bottomSaveCtrl) {
+        AddLog("หาปุ่ม Save ใต้ Lullaby Mode ไม่เจอ")
+        return false
+    }
+
+    AddLog("กำลังกดปุ่ม Save...")
+    try {
+        ControlClick(bottomSaveCtrl, advHwnd)
+    } catch {
+        ClickControlByMouse(advHwnd, bottomSaveCtrl)
+    }
+    Sleep(500)
+
+    ; ปิดหน้าต่าง Advanced Settings
+    AddLog("ปิดหน้าต่าง Advanced Settings")
+    WinClose(advHwnd)
+    WinWaitClose("ahk_id " advHwnd, "", 3)
+    Sleep(300)
+    return true
+}
+
+; ============================================================================
+; ฟังก์ชันช่วยเหลือสำหรับอ่าน/คุมหน้าต่าง Win32
+; ============================================================================
+
+; อ่านข้อความ Status: จากหน้าต่าง OpenMacro XTernal โดยตรง
+GetMacroStatus() {
+    global MACRO_WIN_TITLE, cachedStatusCtrl
+
+    macroHwnd := WinExist(MACRO_WIN_TITLE)
+    if (!macroHwnd) {
+        cachedStatusCtrl := ""
+        return "ไม่พบหน้าต่าง"
+    }
+
+    ; ลองอ่านจาก Control ที่แคชไว้ก่อนเพื่อความเร็ว
+    if (cachedStatusCtrl != "") {
+        try {
+            txt := ControlGetText(cachedStatusCtrl, macroHwnd)
+            if (RegExMatch(txt, "i)^Status:\s*(.+)$", &m)) {
+                return Trim(m[1])
+            }
+        }
+        cachedStatusCtrl := ""
+    }
+
+    ; สแกนหา Control ที่มีข้อความขึ้นต้นด้วย Status:
+    try {
+        for ctrl in WinGetControls(macroHwnd) {
+            try {
+                txt := ControlGetText(ctrl, macroHwnd)
+                if (RegExMatch(txt, "i)^Status:\s*(.+)$", &m)) {
+                    cachedStatusCtrl := ctrl
+                    return Trim(m[1])
+                }
+            }
+        }
+    }
+
+    return "ไม่พบสถานะ"
+}
+
+; รอจนกว่าสถานะ OpenMacro จะกลายเป็น OFF ภายในเวลาที่กำหนด
+WaitUntilMacroOff(timeoutMs := 5000) {
+    startTick := A_TickCount
+    while ((A_TickCount - startTick) < timeoutMs) {
+        if (StrLower(GetMacroStatus()) == "off") {
+            return true
+        }
+        Sleep(250)
+    }
+    return false
+}
+
+; ค้นหาหน้าต่าง Roblox
+FindRobloxWindow() {
+    global ROBLOX_WIN_TITLE
+    hwnd := WinExist(ROBLOX_WIN_TITLE)
+    if (!hwnd) {
+        hwnd := WinExist("Roblox")
+    }
+    return hwnd
+}
+
+; หา Control ที่มีข้อความตรงกับที่ระบุ
+FindControlByText(hwnd, needle) {
+    try {
+        for ctrl in WinGetControls(hwnd) {
+            try {
+                txt := ControlGetText(ctrl, hwnd)
+                if (InStr(txt, needle)) {
+                    return ctrl
+                }
+            }
+        }
+    }
+    return ""
+}
+
+; หา ComboBox ของ Lullaby Mode โดยเช็กรายการข้างใน
+FindLullabyComboBox(advHwnd) {
+    global MODE_FORTUITOUS, MODE_PRISMATIC
+    try {
+        for ctrl in WinGetControls(advHwnd) {
+            if (!InStr(ctrl, "ComboBox")) {
+                continue
+            }
+            try {
+                items := ControlGetItems(ctrl, advHwnd)
+                for item in items {
+                    if (InStr(item, MODE_FORTUITOUS) || InStr(item, MODE_PRISMATIC)) {
+                        return ctrl
+                    }
+                }
+            }
+        }
+    }
+    return ""
+}
+
+; หาปุ่ม Save ตัวล่างสุด (ใต้หมวด Fishing)
+FindBottomSaveButton(advHwnd) {
+    bestCtrl := ""
+    bestY := -1
+    try {
+        for ctrl in WinGetControls(advHwnd) {
+            if (!InStr(ctrl, "Button")) {
+                continue
+            }
+            try {
+                txt := Trim(ControlGetText(ctrl, advHwnd))
+                if (StrLower(txt) == "save") {
+                    ControlGetPos(&bx, &by, &bw, &bh, ctrl, advHwnd)
+                    if (by > bestY) {
+                        bestY := by
+                        bestCtrl := ctrl
+                    }
+                }
+            }
+        }
+    }
+    return bestCtrl
+}
+
+; คลิก Control ด้วยเมาส์จริง (ใช้เป็นแผนสำรองกรณี ControlClick ไม่ทำงาน)
+ClickControlByMouse(hwnd, ctrl) {
+    try {
+        WinGetPos(&wx, &wy, , , hwnd)
+        ControlGetPos(&cx, &cy, &cw, &ch, ctrl, hwnd)
+        targetX := Round(wx + cx + (cw / 2))
+        targetY := Round(wy + cy + (ch / 2))
+        MouseMove(targetX, targetY, 3)
+        Sleep(80)
+        Click()
+    }
+}
+
+; ส่งปุ่มคีย์บอร์ดแบบมีระยะกด-ปล่อย เพื่อให้อีกสคริปต์และเกมรับสัญญาณได้ชัวร์
+SendMacroKey(keyName) {
+    SendEvent("{" keyName " down}")
+    Sleep(85)
+    SendEvent("{" keyName " up}")
+    Sleep(60)
+}
+
+; ============================================================================
+; การตั้งพิกัดไอคอนและการควบคุมผ่าน UI
+; ============================================================================
+
+; บันทึกพิกัดเมาส์ปัจจุบันเป็นสัดส่วนของหน้าต่าง Roblox
+CalibrateIconPosition(iconName) {
+    global cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
+
+    robloxHwnd := FindRobloxWindow()
+    if (!robloxHwnd) {
+        MsgBox("ไม่พบหน้าต่าง Roblox กรุณาเปิดเกมก่อนตั้งพิกัด", "OpenMacro Watchdog", "Icon!")
+        return
+    }
+
+    MouseGetPos(&mx, &my)
+    WinGetClientPos(&cx, &cy, &cw, &ch, robloxHwnd)
+
+    if (cw <= 0 || ch <= 0 || mx < cx || mx > (cx + cw) || my < cy || my > (cy + ch)) {
+        MsgBox("กรุณาวางเมาส์ให้อยู่บนไอคอนภายในหน้าต่าง Roblox แล้วกดคีย์ลัดอีกครั้ง", "OpenMacro Watchdog", "Icon!")
+        return
+    }
+
+    relX := Round((mx - cx) / cw, 4)
+    relY := Round((my - cy) / ch, 4)
+
+    if (iconName == "Fortuitous") {
+        cfgFortuitousRelX := relX
+        cfgFortuitousRelY := relY
+    } else {
+        cfgPrismaticRelX := relX
+        cfgPrismaticRelY := relY
+    }
+
+    SaveConfig()
+    UpdatePositionLabels()
+    AddLog("บันทึกพิกัดปุ่ม " iconName " แล้ว (" relX ", " relY ")")
+    ToolTip("บันทึกพิกัด " iconName " สำเร็จ!")
+    SetTimer(() => ToolTip(), -1500)
+}
+
+; เปิดหรือพักการทำงานของ Watchdog
+ToggleWatchdog() {
+    global isWatching, offStartTick, txtWatchState, btnToggle, nextBuffSwitchTick
+
+    isWatching := !isWatching
+    offStartTick := 0
+
+    if (isWatching) {
+        if (nextBuffSwitchTick == 0) {
+            ResetBuffTimer(false)
+        }
+        txtWatchState.SetFont("cA6E3A1")
+        txtWatchState.Value := "กำลังเฝ้าดู (กด F8 เพื่อพัก)"
+        btnToggle.Text := "⏸ พักเฝ้าดู (F8)"
+        AddLog("เริ่มทำงาน Watchdog แล้ว")
+    } else {
+        txtWatchState.SetFont("cF9E2AF")
+        txtWatchState.Value := "พักอยู่ (กด F8 เพื่อเริ่ม)"
+        btnToggle.Text := "▶ เริ่มเฝ้าดู (F8)"
+        AddLog("พักการทำงาน Watchdog ชั่วคราว")
+    }
+}
+
+; รีเซ็ตตัวนับเวลาเปลี่ยนบัพ
+ResetBuffTimer(showLog := true) {
+    global nextBuffSwitchTick, cfgBuffIntervalMin
+    nextBuffSwitchTick := A_TickCount + (cfgBuffIntervalMin * 60 * 1000)
+    if (showLog) {
+        AddLog("รีเซ็ตเวลานับถอยหลังเปลี่ยนบัพเป็น " cfgBuffIntervalMin " นาที")
+    }
+    UpdateBuffCountdownLabel()
+}
+
+; กดทดสอบกู้คืนด้วยตัวเอง
+RunManualRecover() {
+    global isBusy
+    if (isBusy) {
+        AddLog("กำลังทำงานอื่นอยู่ กรุณารอสักครู่")
+        return
+    }
+    DoAutoRecover()
+}
+
+; กดทดสอบสลับบัพทันที
+RunManualBuffSwitch() {
+    global isBusy
+    if (isBusy) {
+        AddLog("กำลังทำงานอื่นอยู่ กรุณารอสักครู่")
+        return
+    }
+    DoHourlyBuffSwitch()
+}
+
+; เมื่อคริสเปลี่ยนโหมดปัจจุบันใน Dropdown
+OnModeDropdownChanged(*) {
+    global cfgCurrentMode, ddlCurrentMode
+    cfgCurrentMode := ddlCurrentMode.Text
+    SaveConfig()
+    AddLog("ตั้งโหมดบัพปัจจุบันเป็น: " cfgCurrentMode)
+}
+
+; บันทึกค่าเวลาจากหน้า UI ลงไฟล์ config.ini
+SaveUiSettings() {
+    global cfgOffDelaySec, cfgBuffIntervalMin, cfgBuffEnabled
+    global edtOffDelay, edtBuffMin, chkBuffEnabled
+
+    newOff := IsNumber(edtOffDelay.Value) ? Integer(edtOffDelay.Value) : 5
+    newMin := IsNumber(edtBuffMin.Value) ? Integer(edtBuffMin.Value) : 60
+    if (newOff < 1)
+        newOff := 1
+    if (newMin < 1)
+        newMin := 1
+
+    cfgOffDelaySec := newOff
+    cfgBuffIntervalMin := newMin
+    cfgBuffEnabled := chkBuffEnabled.Value
+
+    edtOffDelay.Value := cfgOffDelaySec
+    edtBuffMin.Value := cfgBuffIntervalMin
+
+    SaveConfig()
+    ResetBuffTimer(false)
+    AddLog("บันทึกตั้งค่าแล้ว: รอ OFF " cfgOffDelaySec " วิ | สลับบัพทุก " cfgBuffIntervalMin " นาที")
+}
+
+; ============================================================================
+; อัปเดตการแสดงผลบนหน้าต่างและระบบบันทึก Log
+; ============================================================================
+UpdateMacroStatusLabel(statusText) {
+    global txtMacroState
+    static lastDisplayed := ""
+    if (statusText == lastDisplayed) {
+        return
+    }
+    lastDisplayed := statusText
+
+    if (StrLower(statusText) == "off") {
+        txtMacroState.SetFont("cF38BA8")
+    } else if (statusText == "ไม่พบหน้าต่าง" || statusText == "ไม่พบสถานะ") {
+        txtMacroState.SetFont("cA6ADC8")
+    } else {
+        txtMacroState.SetFont("cA6E3A1")
+    }
+    txtMacroState.Value := statusText
+}
+
+UpdateBuffCountdownLabel() {
+    global txtBuffCountdown, cfgBuffEnabled, isWatching, nextBuffSwitchTick
+
+    if (!cfgBuffEnabled) {
+        txtBuffCountdown.Value := "ปิดใช้งาน"
+        return
+    }
+    if (!isWatching || nextBuffSwitchTick == 0) {
+        txtBuffCountdown.Value := "รอเริ่มเฝ้าดู (" cfgBuffIntervalMin " นาที)"
+        return
+    }
+
+    remainSec := Max(0, Floor((nextBuffSwitchTick - A_TickCount) / 1000))
+    mins := Floor(remainSec / 60)
+    secs := Mod(remainSec, 60)
+    txtBuffCountdown.Value := Format("{:02d}:{:02d}", mins, secs)
+}
+
+UpdatePositionLabels() {
+    global txtPosFort, txtPosPris
+    global cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
+
+    if (cfgFortuitousRelX >= 0 && cfgFortuitousRelY >= 0) {
+        txtPosFort.SetFont("cA6E3A1")
+        txtPosFort.Value := "ตั้งแล้ว (" cfgFortuitousRelX ", " cfgFortuitousRelY ")"
+    } else {
+        txtPosFort.SetFont("cF38BA8")
+        txtPosFort.Value := "ยังไม่ตั้ง (ชี้แล้วกด Ctrl+F1)"
+    }
+
+    if (cfgPrismaticRelX >= 0 && cfgPrismaticRelY >= 0) {
+        txtPosPris.SetFont("cA6E3A1")
+        txtPosPris.Value := "ตั้งแล้ว (" cfgPrismaticRelX ", " cfgPrismaticRelY ")"
+    } else {
+        txtPosPris.SetFont("cF38BA8")
+        txtPosPris.Value := "ยังไม่ตั้ง (ชี้แล้วกด Ctrl+F2)"
+    }
+}
+
+SyncModeDropdown() {
+    global ddlCurrentMode, cfgCurrentMode, MODE_PRISMATIC
+    ddlCurrentMode.Choose((cfgCurrentMode == MODE_PRISMATIC) ? 1 : 2)
+}
+
+SyncUiFromConfig() {
+    global edtOffDelay, edtBuffMin, chkBuffEnabled
+    global cfgOffDelaySec, cfgBuffIntervalMin, cfgBuffEnabled
+
+    edtOffDelay.Value := cfgOffDelaySec
+    edtBuffMin.Value := cfgBuffIntervalMin
+    chkBuffEnabled.Value := cfgBuffEnabled
+    SyncModeDropdown()
+    UpdatePositionLabels()
+    UpdateBuffCountdownLabel()
+}
+
+AddLog(msg) {
+    global logLines, edtLog, LOG_FILE
+
+    line := "[" FormatTime(, "HH:mm:ss") "] " msg
+    logLines.Push(line)
+    ; เก็บในหน้าจอไม่เกิน 60 บรรทัดล่าสุดเพื่อไม่ให้หน่วง
+    if (logLines.Length > 60) {
+        logLines.RemoveAt(1)
+    }
+
+    joined := ""
+    for item in logLines {
+        joined .= item "`r`n"
+    }
+    edtLog.Value := joined
+    ; เลื่อนกล่อง Log ลงล่างสุดอัตโนมัติ
+    SendMessage(0x0115, 7, 0, edtLog.Hwnd)
+
+    try {
+        FileAppend(line "`r`n", LOG_FILE, "UTF-8")
+    }
+}
+
+; ============================================================================
+; อ่านและบันทึกไฟล์ config.ini
+; ============================================================================
+LoadConfig() {
+    global CONFIG_FILE, MODE_PRISMATIC
+    global cfgOffDelaySec, cfgRecoverCooldownSec, cfgBuffEnabled, cfgBuffIntervalMin
+    global cfgCurrentMode, cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
+    global cfgKeyStart, cfgKeyFix, cfgDelayAfterOkMs, cfgBagOpenDelayMs
+
+    cfgOffDelaySec := Integer(IniRead(CONFIG_FILE, "Watchdog", "OffDelaySec", 5))
+    cfgRecoverCooldownSec := Integer(IniRead(CONFIG_FILE, "Watchdog", "RecoverCooldownSec", 15))
+    cfgKeyStart := IniRead(CONFIG_FILE, "Watchdog", "KeyStart", "Numpad1")
+    cfgKeyFix := IniRead(CONFIG_FILE, "Watchdog", "KeyFix", "Numpad3")
+    cfgDelayAfterOkMs := Integer(IniRead(CONFIG_FILE, "Watchdog", "DelayAfterOkMs", 1000))
+
+    cfgBuffEnabled := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "Enabled", 1))
+    cfgBuffIntervalMin := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "IntervalMin", 60))
+    cfgCurrentMode := IniRead(CONFIG_FILE, "BuffSwitch", "CurrentMode", MODE_PRISMATIC)
+    cfgBagOpenDelayMs := Integer(IniRead(CONFIG_FILE, "BuffSwitch", "BagOpenDelayMs", 1000))
+
+    cfgFortuitousRelX := Float(IniRead(CONFIG_FILE, "Positions", "FortuitousRelX", -1.0))
+    cfgFortuitousRelY := Float(IniRead(CONFIG_FILE, "Positions", "FortuitousRelY", -1.0))
+    cfgPrismaticRelX := Float(IniRead(CONFIG_FILE, "Positions", "PrismaticRelX", -1.0))
+    cfgPrismaticRelY := Float(IniRead(CONFIG_FILE, "Positions", "PrismaticRelY", -1.0))
+}
+
+SaveConfig() {
+    global CONFIG_FILE
+    global cfgOffDelaySec, cfgRecoverCooldownSec, cfgBuffEnabled, cfgBuffIntervalMin
+    global cfgCurrentMode, cfgFortuitousRelX, cfgFortuitousRelY, cfgPrismaticRelX, cfgPrismaticRelY
+    global cfgKeyStart, cfgKeyFix, cfgDelayAfterOkMs, cfgBagOpenDelayMs
+
+    IniWrite(cfgOffDelaySec, CONFIG_FILE, "Watchdog", "OffDelaySec")
+    IniWrite(cfgRecoverCooldownSec, CONFIG_FILE, "Watchdog", "RecoverCooldownSec")
+    IniWrite(cfgKeyStart, CONFIG_FILE, "Watchdog", "KeyStart")
+    IniWrite(cfgKeyFix, CONFIG_FILE, "Watchdog", "KeyFix")
+    IniWrite(cfgDelayAfterOkMs, CONFIG_FILE, "Watchdog", "DelayAfterOkMs")
+
+    IniWrite(cfgBuffEnabled, CONFIG_FILE, "BuffSwitch", "Enabled")
+    IniWrite(cfgBuffIntervalMin, CONFIG_FILE, "BuffSwitch", "IntervalMin")
+    IniWrite(cfgCurrentMode, CONFIG_FILE, "BuffSwitch", "CurrentMode")
+    IniWrite(cfgBagOpenDelayMs, CONFIG_FILE, "BuffSwitch", "BagOpenDelayMs")
+
+    IniWrite(cfgFortuitousRelX, CONFIG_FILE, "Positions", "FortuitousRelX")
+    IniWrite(cfgFortuitousRelY, CONFIG_FILE, "Positions", "FortuitousRelY")
+    IniWrite(cfgPrismaticRelX, CONFIG_FILE, "Positions", "PrismaticRelX")
+    IniWrite(cfgPrismaticRelY, CONFIG_FILE, "Positions", "PrismaticRelY")
+}
