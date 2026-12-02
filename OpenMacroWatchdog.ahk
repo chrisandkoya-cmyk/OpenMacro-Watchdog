@@ -242,8 +242,9 @@ DoFixAndStart() {
         AddLog("ไม่พบหน้าต่าง Main.ahk ภายใน 12 วินาที (ข้ามไปกด Start)")
     }
 
-    ; ขั้นที่ 3: รอเล็กน้อยแล้วกด Start Macro (Numpad1)
+    ; ขั้นที่ 3: คลิกโฟกัสในหน้า Roblox ก่อน แล้วค่อยกด Start Macro (Numpad1)
     Sleep(cfgDelayAfterOkMs)
+    FocusAndClickRoblox()
     AddLog("กำลังกด " cfgKeyStart " (Start Macro)...")
     SendMacroKey(cfgKeyStart)
 
@@ -295,12 +296,14 @@ DoHourlyBuffSwitch() {
         if (StrLower(curStatus) != "off" && curStatus != "ไม่พบหน้าต่าง") {
             WaitForCurrentFishToFinish(cfgWaitFishTimeoutSec)
 
-            ; ขั้นที่ 2: กด Numpad1 เพื่อสั่งหยุดมาโครให้เป็น Status: OFF ก่อน
+            ; ขั้นที่ 2: คลิกหน้า Roblox ก่อน แล้วกด Numpad1 เพื่อสั่งหยุดมาโครให้เป็น Status: OFF
             if (StrLower(GetMacroStatus()) != "off") {
+                FocusAndClickRoblox()
                 AddLog("กด " cfgKeyStart " เพื่อหยุดมาโครให้เป็น Status: OFF...")
                 SendMacroKey(cfgKeyStart)
                 if (!WaitUntilMacroOff(5000)) {
                     ; ลองกดซ้ำอีก 1 ครั้งถ้ายังไม่ OFF
+                    FocusAndClickRoblox()
                     AddLog("ยังไม่ OFF — ลองกด " cfgKeyStart " ซ้ำอีกครั้ง...")
                     SendMacroKey(cfgKeyStart)
                     if (!WaitUntilMacroOff(3000)) {
@@ -508,6 +511,31 @@ RobloxClickAt(x, y) {
     Click("Down")
     Sleep(70)
     Click("Up")
+}
+
+; โฟกัสหน้าต่าง Roblox และคลิกกลางหน้าต่าง (หลบโซนเมนูด้านบนและแถบบัพ/กระเป๋าด้านล่าง)
+FocusAndClickRoblox() {
+    global cfgKeyStart
+    robloxHwnd := FindRobloxWindow()
+    if (!robloxHwnd) {
+        AddLog("ไม่พบหน้าต่าง Roblox ก่อนกด " cfgKeyStart)
+        return false
+    }
+
+    WinActivate(robloxHwnd)
+    WinWaitActive(robloxHwnd, "", 2)
+    Sleep(150)
+
+    WinGetClientPos(&cx, &cy, &cw, &ch, robloxHwnd)
+    if (cw > 0 && ch > 0) {
+        ; คลิกพื้นที่กลางจอ (50%, 45%) หลบโซนสีแดงด้านบนและด้านล่างทั้งหมด
+        safeX := Round(cx + (cw * 0.5))
+        safeY := Round(cy + (ch * 0.45))
+        AddLog("คลิกโฟกัสกลางหน้าต่าง Roblox (" safeX ", " safeY ")")
+        RobloxClickAt(safeX, safeY)
+        Sleep(250)
+    }
+    return true
 }
 
 ; เปิด Advanced Settings -> เปลี่ยน Lullaby Mode -> กด Save -> ปิดหน้าต่าง

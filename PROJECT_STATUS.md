@@ -1,9 +1,16 @@
 # PROJECT_STATUS.md — OpenMacro-Watchdog
 
 ## สถานะปัจจุบัน
-อัปเดตลอจิกเปลี่ยนบัพให้รอตกปลาปัจจุบันเสร็จก่อน (`Caught + Lost` เพิ่ม) -> กด `Numpad1` ยืนยัน `Status: OFF` -> ค้นหารูปกระเป๋า `assets/equipment_bag.png` ด้วย `ImageSearch` พอเจอถึงคลิก และ Push ขึ้น GitHub เรียบร้อยแล้ว
+เพิ่มขั้นตอนคลิกโฟกัสในหน้าต่าง Roblox ก่อนกด `Numpad1` ทุกครั้ง (ทั้งตอนเริ่มมาโครและตอนสั่งหยุดมาโคร) และ Push ขึ้น GitHub เรียบร้อยแล้ว
 
 ## บันทึกการทำงาน (ล่าสุดอยู่บนสุด)
+### 2026-12-02 06:41 — Antigravity
+- ✅ เสร็จแล้ว:
+  - เพิ่มฟังก์ชัน `FocusAndClickRoblox()` เพื่อโฟกัสและคลิกกลางหน้าต่าง Roblox (50%, 45%) หลบโซนเมนูด้านบนและแถบด้านล่าง ก่อนกด `Numpad1`
+  - เรียกใช้ทั้งใน `DoFixAndStart()` (ก่อนกด `Numpad1` เริ่มมาโคร) และ `DoHourlyBuffSwitch()` (ก่อนกด `Numpad1` หยุดมาโคร)
+- 📝 ไฟล์ที่แก้: `OpenMacroWatchdog.ahk`, `PROJECT_STATUS.md`
+- ⏳ ค้าง/ขั้นถัดไป: รอคริสดึงอัปเดตล่าสุดไปทดสอบบน Windows PC
+
 ### 2026-12-02 06:38 — Antigravity
 - ✅ เสร็จแล้ว:
   - เพิ่มรูปเทมเพลตกระเป๋า `assets/equipment_bag.png` (ตัดเฉพาะข้อความ `Equipment Bag` 60x40px จากภาพที่คริสส่งให้)
