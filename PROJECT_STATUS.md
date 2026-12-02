@@ -1,9 +1,18 @@
 # PROJECT_STATUS.md — OpenMacro-Watchdog
 
 ## สถานะปัจจุบัน
-เพิ่มขั้นตอนคลิกโฟกัสในหน้าต่าง Roblox ก่อนกด `Numpad1` ทุกครั้ง (ทั้งตอนเริ่มมาโครและตอนสั่งหยุดมาโคร) และ Push ขึ้น GitHub เรียบร้อยแล้ว
+แก้ครบ 3 จุดตามผลทดสอบจริงของคริส: ตรวจหน้า `Fishing Rods` หลังคลิกกระเป๋า (ไม่เจอกดใหม่), แก้หาและคลิกปุ่ม `Save` โหมดมืด + ปิด `Advanced Settings` แน่นอน, และตั้งดีเลย์ห่าง 2 วินาทีทุกขั้น Push ขึ้น GitHub เรียบร้อยแล้ว
 
 ## บันทึกการทำงาน (ล่าสุดอยู่บนสุด)
+### 2026-12-02 06:57 — Antigravity
+- ✅ เสร็จแล้ว:
+  - เพิ่มรูปเทมเพลต `assets/fishing_rods_header.png` (82x19px) สำหรับตรวจว่าหน้าต่างกระเป๋าเปิดจริงแล้ว
+  - อัปเดต `ClickRodBuffInRoblox()` ให้เรียก `WaitForBagOpened()` หลังคลิกกระเป๋า ถ้ายังไม่เจอหน้า `Fishing Rods` จะวนกดกระเป๋าใหม่สูงสุด 5 ครั้ง
+  - แก้ `FindBottomSaveButton()` เอาตัวกรองเฉพาะ `Button` ออก เพื่อให้จับปุ่ม `Save` แบบ `Static` โหมดมืดได้ พร้อมใช้คลิกเมาส์จริงและเพิ่มแผนสำรองคลิกปุ่ม `X` ปิด `Advanced Settings`
+  - ตั้งดีเลย์ห่างแต่ละขั้นเป็น `2000ms` (`StepDelayMs=2000`, `BagOpenDelayMs=2000`, `DelayAfterOkMs=2000`) ในทั้งสคริปต์และ `config.ini`
+- 📝 ไฟล์ที่แก้: `OpenMacroWatchdog.ahk`, `config.ini`, `assets/fishing_rods_header.png`, `PROJECT_STATUS.md`
+- ⏳ ค้าง/ขั้นถัดไป: รอคริสโหลดเวอร์ชันล่าสุดไปทดสอบซ้ำบน Windows PC
+
 ### 2026-12-02 06:41 — Antigravity
 - ✅ เสร็จแล้ว:
   - เพิ่มฟังก์ชัน `FocusAndClickRoblox()` เพื่อโฟกัสและคลิกกลางหน้าต่าง Roblox (50%, 45%) หลบโซนเมนูด้านบนและแถบด้านล่าง ก่อนกด `Numpad1`
