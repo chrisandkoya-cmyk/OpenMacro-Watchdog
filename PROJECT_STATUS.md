@@ -1,9 +1,16 @@
 # PROJECT_STATUS.md — OpenMacro-Watchdog
 
 ## สถานะปัจจุบัน
-แก้ครบ 3 จุดตามผลทดสอบจริงของคริส: ตรวจหน้า `Fishing Rods` หลังคลิกกระเป๋า (ไม่เจอกดใหม่), แก้หาและคลิกปุ่ม `Save` โหมดมืด + ปิด `Advanced Settings` แน่นอน, และตั้งดีเลย์ห่าง 2 วินาทีทุกขั้น Push ขึ้น GitHub เรียบร้อยแล้ว
+แก้บั๊กคลิกปุ่ม `Save` ไม่โดนใน `Advanced Settings` (กรองเฉพาะปุ่มที่มองเห็นด้วย `ControlGetVisible` + เปลี่ยน `ClickControlByMouse` ไปใช้ `WinGetClientPos` ให้ตรงกึ่งกลางปุ่ม 100%) และ Push ขึ้น GitHub เรียบร้อยแล้ว
 
 ## บันทึกการทำงาน (ล่าสุดอยู่บนสุด)
+### 2026-12-02 07:05 — Antigravity
+- ✅ เสร็จแล้ว:
+  - แก้ `FindBottomSaveButton()` ให้เช็ก `ControlGetVisible()` เพื่อไม่ไปเลือกปุ่ม `Save` ที่ซ่อนอยู่บนแท็บอื่น (`Auto Totem`, `Webhook` ฯลฯ)
+  - แก้ `ClickControlByMouse()` จาก `WinGetPos` เป็น `WinGetClientPos` เพราะ `ControlGetPos` ใน AHK v2 อ้างอิง Client Area (ของเดิมเลยคลิกสูงกว่าปุ่ม ~31px) พร้อมเพิ่ม Log พิกัดที่คลิกจริง
+- 📝 ไฟล์ที่แก้: `OpenMacroWatchdog.ahk`, `PROJECT_STATUS.md`
+- ⏳ ค้าง/ขั้นถัดไป: รอคริสโหลดเวอร์ชันล่าสุดไปทดสอบปุ่ม `Save` บน Windows PC
+
 ### 2026-12-02 06:57 — Antigravity
 - ✅ เสร็จแล้ว:
   - เพิ่มรูปเทมเพลต `assets/fishing_rods_header.png` (82x19px) สำหรับตรวจว่าหน้าต่างกระเป๋าเปิดจริงแล้ว

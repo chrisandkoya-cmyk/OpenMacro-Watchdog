@@ -804,13 +804,17 @@ FindLullabyComboBox(advHwnd) {
     return ""
 }
 
-; หาปุ่ม Save ตัวล่างสุด (ใต้หมวด Fishing — รองรับทั้ง Button และปุ่มโหมดมืด Static)
+; หาปุ่ม Save ตัวล่างสุดที่มองเห็นอยู่จริงบนแท็บปัจจุบัน (ใต้หมวด Fishing)
 FindBottomSaveButton(advHwnd) {
     bestCtrl := ""
     bestY := -1
     try {
         for ctrl in WinGetControls(advHwnd) {
             try {
+                ; ข้ามปุ่มที่ซ่อนอยู่ในแท็บอื่น (Auto Totem / Webhook / ฯลฯ)
+                if (!ControlGetVisible(ctrl, advHwnd)) {
+                    continue
+                }
                 txt := Trim(ControlGetText(ctrl, advHwnd))
                 if (StrLower(txt) == "save") {
                     ControlGetPos(&bx, &by, &bw, &bh, ctrl, advHwnd)
@@ -825,16 +829,19 @@ FindBottomSaveButton(advHwnd) {
     return bestCtrl
 }
 
-; คลิก Control ด้วยเมาส์จริง (ใช้เป็นแผนสำรองกรณี ControlClick ไม่ทำงาน)
+; คลิก Control ด้วยเมาส์จริงโดยอ้างอิง Client Area ของหน้าต่าง (ตรงพิกัด AHK v2 100%)
 ClickControlByMouse(hwnd, ctrl) {
     try {
-        WinGetPos(&wx, &wy, , , hwnd)
+        WinGetClientPos(&wx, &wy, , , hwnd)
         ControlGetPos(&cx, &cy, &cw, &ch, ctrl, hwnd)
         targetX := Round(wx + cx + (cw / 2))
         targetY := Round(wy + cy + (ch / 2))
+        AddLog("คลิกเมาส์ที่ " ctrl " พิกัด (" targetX ", " targetY ")")
         MouseMove(targetX, targetY, 3)
-        Sleep(80)
-        Click()
+        Sleep(100)
+        Click("Down")
+        Sleep(70)
+        Click("Up")
     }
 }
 
